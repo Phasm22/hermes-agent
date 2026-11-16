@@ -66,6 +66,33 @@ describe("computeKeyboardInset", () => {
       computeKeyboardInset({ height: 479.5, offsetTop: 0.25 }, 800),
     ).toBe(320);
   });
+
+  it("returns 0 while pinch-zoomed, even though the height math would say otherwise", () => {
+    // Zoomed in 2x: vv.height shrinks the same way a keyboard would, but
+    // there's no keyboard here — trusting the math would collapse the grid.
+    expect(
+      computeKeyboardInset({ height: 480, offsetTop: 0, scale: 2 }, 800),
+    ).toBe(0);
+  });
+
+  it("computes normally at scale 1 (no zoom)", () => {
+    expect(
+      computeKeyboardInset({ height: 480, offsetTop: 0, scale: 1 }, 800),
+    ).toBe(320);
+  });
+
+  it("computes normally when scale is omitted (older browsers)", () => {
+    expect(
+      computeKeyboardInset({ height: 480, offsetTop: 0 }, 800),
+    ).toBe(320);
+  });
+
+  it("treats iOS's near-1 scale noise as unzoomed", () => {
+    // iOS reports values like 1.0000001 at rest, not an exact 1.
+    expect(
+      computeKeyboardInset({ height: 480, offsetTop: 0, scale: 1.000001 }, 800),
+    ).toBe(320);
+  });
 });
 
 describe("keyboardRevealScrollDelta", () => {

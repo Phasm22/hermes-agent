@@ -38,7 +38,20 @@ export interface ViewportGeometry {
   height: number;
   /** `visualViewport.offsetTop` — visual viewport's offset into layout. */
   offsetTop: number;
+  /** `visualViewport.scale` — pinch-zoom factor, 1 at rest. Optional: older
+   * browsers (and tests) may not supply it. */
+  scale?: number;
 }
+
+/**
+ * Insets are only trusted at rest (no pinch zoom). When the page is zoomed —
+ * either by a user pinch or iOS's auto-zoom on focusing a sub-16px input —
+ * `visualViewport.height` shrinks by the zoom factor with no keyboard
+ * involved, which would otherwise read as a huge bogus inset. iOS reports
+ * values like `1.0000001` at "no zoom", so this allows a small epsilon
+ * rather than requiring an exact 1.
+ */
+const ZOOM_SCALE_EPSILON = 0.01;
 
 /**
  * Height (px) of the layout viewport currently obscured by the soft
@@ -51,8 +64,18 @@ export function computeKeyboardInset(
   if (!viewport || !Number.isFinite(layoutHeightPx) || layoutHeightPx <= 0) {
     return 0;
   }
-  const { height, offsetTop } = viewport;
+  const { height, offsetTop, scale } = viewport;
   if (!Number.isFinite(height) || !Number.isFinite(offsetTop)) return 0;
+  // While zoomed, vv.height shrinking is a zoom artifact, not a keyboard —
+  // the inset signal is unusable, so clamp to 0 ("don't resize the grid"),
+  // the same as the pre-existing no-keyboard behavior.
+  if (
+    scale !== undefined &&
+    Number.isFinite(scale) &&
+    Math.abs(scale - 1) > ZOOM_SCALE_EPSILON
+  ) {
+    return 0;
+  }
   const inset = Math.round(layoutHeightPx - height - offsetTop);
   return inset >= KEYBOARD_INSET_MIN_PX ? inset : 0;
 }

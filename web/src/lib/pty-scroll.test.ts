@@ -31,20 +31,21 @@ describe("isViewportPinnedToBottom", () => {
 describe("shouldFollowPtyOutput", () => {
 	it("follows replayed output while resuming and stuck to the bottom", () => {
 		// The core #59591 fix: scroll to bottom as each replay chunk commits.
-		expect(shouldFollowPtyOutput("sess-123", true)).toBe(true);
+		expect(shouldFollowPtyOutput(true)).toBe(true);
 	});
 
 	it("stops following once the user has scrolled up mid-replay", () => {
-		expect(shouldFollowPtyOutput("sess-123", false)).toBe(false);
+		expect(shouldFollowPtyOutput(false)).toBe(false);
 	});
 
-	it("does not follow a fresh (non-resume) session", () => {
-		// Fresh chats start empty; forcing scroll would fight normal cursor output.
-		expect(shouldFollowPtyOutput(null, true)).toBe(false);
+	it("follows live (non-resume) output while stuck to the bottom", () => {
+		// Live streaming needs the same follow behavior as replay — on mobile,
+		// touch scrolling can de-sync the viewport mid-stream just as easily.
+		expect(shouldFollowPtyOutput(true)).toBe(true);
 	});
 
-	it("treats an empty resume param as non-resume", () => {
-		expect(shouldFollowPtyOutput("", true)).toBe(false);
+	it("never follows live output once the user has scrolled up", () => {
+		expect(shouldFollowPtyOutput(false)).toBe(false);
 	});
 });
 

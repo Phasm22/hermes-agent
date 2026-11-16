@@ -983,7 +983,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       if (!wrap) return;
       const vv = window.visualViewport;
       const inset = computeKeyboardInset(
-        vv ? { height: vv.height, offsetTop: vv.offsetTop } : null,
+        vv ? { height: vv.height, offsetTop: vv.offsetTop, scale: vv.scale } : null,
         window.innerHeight,
       );
       if (inset !== appliedKeyboardInset) {
@@ -1356,14 +1356,13 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       // resume frame into "" (pty-resume-sanitizer.ts); keying off raw `text`
       // would hide the wait notice while the terminal is still blank.
       const rendered = effectiveResume ? sanitizer.next(text) : text;
-      // Resume replay lands over many write chunks; pin the viewport to the
-      // bottom as each chunk COMMITS (xterm write callback) instead of
-      // guessing with a fixed delay, and release the pin the moment the user
-      // scrolls up to read the backlog (#59591).
-      const followScroll = shouldFollowPtyOutput(
-        effectiveResume,
-        stickToBottomRef.current,
-      )
+      // Output (live or replayed) lands over many write chunks; pin the
+      // viewport to the bottom as each chunk COMMITS (xterm write callback)
+      // instead of guessing with a fixed delay, and release the pin the
+      // moment the user scrolls up to read the backlog (#59591). This also
+      // covers live streaming on mobile, where touch scrolling can de-sync
+      // the viewport from the bottom mid-stream.
+      const followScroll = shouldFollowPtyOutput(stickToBottomRef.current)
         ? () => termRef.current?.scrollToBottom()
         : undefined;
       // Complex scripts (Bengali conjuncts etc.) cannot be drawn from a
