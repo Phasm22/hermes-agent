@@ -25,8 +25,8 @@ import "@xterm/xterm/css/xterm.css";
 import { Button } from "@nous-research/ui/ui/components/button";
 import { Typography } from "@nous-research/ui/ui/components/typography/index";
 import { cn } from "@/lib/utils";
-import { PanelRight, RotateCcw, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, PanelRight, RotateCcw, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -127,6 +127,12 @@ import { SGR_MOUSE_RE } from "@/lib/pty-mouse-report";
 // second tab — including a Chrome "Duplicate tab" — gets its own PTY instead of
 // taking over this one. See #115304.
 
+// Lazy keeps markdown off the terminal's critical path and out of the a11y
+// harness, whose synchronous RAF stub recurses when the renderer's ticker loads.
+const ChatRenderedTranscript = lazy(
+  () => import("@/components/ChatRenderedTranscript"),
+);
+
 export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termWrapRef = useRef<HTMLDivElement | null>(null);
@@ -209,6 +215,9 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
   // Covers the blank terminal + blinking-cursor window so users don't think
   // chat is broken; clears as soon as there is something to show.
   const [resumeHydrating, setResumeHydrating] = useState(false);
+  // The read-only viewer follows the PTY's resume/active-session control frames.
+  const [renderedOpen, setRenderedOpen] = useState(false);
+  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
   // NS-504: when the agent process exits cleanly (the user typed `/exit`, or
   // started a new session that ended the current PTY child), the PTY socket
   // closes with a normal code. Before this fix the terminal just printed
@@ -1132,6 +1141,8 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     // `ws.onmessage` below) — everything gated on "is this a resume replay"
     // reads this instead of `resumeParam` directly (#93518).
     let effectiveResume = resumeParam;
+    // A fresh PTY must not keep the previous session's rendered transcript.
+    setLiveSessionId(resumeParam);
     let onDataDisposable: { dispose(): void } | null = null;
     let onResizeDisposable: { dispose(): void } | null = null;
     let onScrollDisposable: { dispose(): void } | null = null;
@@ -1403,6 +1414,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
         const resumeId = parseResumeControlMessage(ev.data);
         if (resumeId) {
           effectiveResume = resumeId;
+          setLiveSessionId(resumeId);
           beginResumeReplay();
           return;
         }
@@ -1966,6 +1978,22 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
             className="hermes-chat-xterm-host min-h-0 min-w-0 flex-1"
           />
 
+          {/* Rendered first (DOM order) so the reconnect/resume-loading
+              overlays below, which share this same z-20 layer, always paint
+              on top of it if both happen to be visible at once; the "ended"
+              overlay sits at z-30 and stays on top regardless. Mounted only
+              while open (mounted == open; see the lazy() note above). */}
+          {renderedOpen && (
+            <Suspense fallback={null}>
+              <ChatRenderedTranscript
+                sessionId={liveSessionId}
+                profile={scopedProfile}
+                onClose={() => setRenderedOpen(false)}
+                terminalBg={terminalBg}
+              />
+            </Suspense>
+          )}
+
           {showReconnectOverlay && (
             <div className="absolute inset-x-3 top-3 z-20 flex justify-center sm:inset-x-auto sm:right-3 sm:justify-end">
               <div className="flex max-w-[min(28rem,calc(100vw-3rem))] flex-col items-start gap-2 border border-warning/60 bg-black/80 px-3 py-2 text-xs text-warning shadow-lg">
@@ -2052,6 +2080,36 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
           />
 
           <SendButton onClick={handleSendClick} color={terminalFg} />
+
+          {/* Opens ChatRenderedTranscript over the terminal pane. Hidden
+              entirely while that overlay is open — it covers the whole
+              pane, including this corner, and owns its own "back to
+              terminal" affordance instead. */}
+          {!renderedOpen && (
+            <Button
+              ghost
+              onClick={() => setRenderedOpen(true)}
+              title="Show rendered transcript"
+              aria-label="Show rendered transcript"
+              className={cn(
+                "absolute z-10",
+                "normal-case tracking-normal font-normal",
+                "rounded border border-current/30",
+                "bg-black/20",
+                "opacity-70 hover:opacity-100 hover:border-current/60",
+                "transition-opacity duration-150",
+                "top-2 left-2 px-2 py-1 text-xs sm:top-3 sm:left-3",
+              )}
+              style={{ color: terminalFg }}
+            >
+              <span className="inline-flex items-center gap-1">
+                <BookOpen className="h-3 w-3 shrink-0" />
+                <span className="hidden min-[400px]:inline tracking-wide">
+                  rendered
+                </span>
+              </span>
+            </Button>
+          )}
 
           {chatPanelCollapsed && (
             <Button

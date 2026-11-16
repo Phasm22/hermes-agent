@@ -110,6 +110,11 @@ class FakeTerminal {
 const maybeReloadForLoopbackWsAuthFailure = vi.fn(() => false);
 const apiMocks = vi.hoisted(() => ({
   buildWsUrl: vi.fn(async () => "ws://localhost/api/pty?channel=chat-1"),
+  // ChatRenderedTranscript's session-id fallback + poll path. The overlay is
+  // lazy-mounted only while open, so only the rendered-transcript toggle test
+  // reaches these — but they live on the shared api mock object.
+  getSessions: vi.fn(async () => ({ sessions: [], total: 0, limit: 20, offset: 0 })),
+  getSessionMessages: vi.fn(async () => ({ session_id: "", messages: [] })),
 }));
 const uploadChatImage = vi.hoisted(() =>
   vi.fn(async () => ({ path: "/tmp/pasted.png" })),
@@ -233,6 +238,10 @@ beforeEach(() => {
   maybeReloadForLoopbackWsAuthFailure.mockClear();
   apiMocks.buildWsUrl.mockReset();
   apiMocks.buildWsUrl.mockResolvedValue("ws://localhost/api/pty?channel=chat-1");
+  apiMocks.getSessions.mockReset();
+  apiMocks.getSessions.mockResolvedValue({ sessions: [], total: 0, limit: 20, offset: 0 });
+  apiMocks.getSessionMessages.mockReset();
+  apiMocks.getSessionMessages.mockResolvedValue({ session_id: "", messages: [] });
   vi.stubGlobal("WebSocket", FakeWebSocket);
   vi.stubGlobal(
     "ResizeObserver",
@@ -649,6 +658,46 @@ describe("ChatPage", () => {
       "resize",
       "scroll",
     ]);
+  });
+
+  it("lazy-mounts the rendered viewer only while open", async () => {
+    // Badge -> BlendMode -> use-smooth-controls loads GSAP's recursive
+    // ticker. This import needs the browser's asynchronous RAF contract.
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) =>
+      window.setTimeout(() => cb(performance.now()), 16),
+    );
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+    const { default: ChatPage } = await import("./ChatPage");
+    await render(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <ChatPage isActive />
+      </MemoryRouter>,
+    );
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Show rendered transcript"]',
+    );
+    expect(toggle).toBeTruthy();
+    expect(container.querySelector('[aria-label="Rendered transcript"]')).toBeNull();
+    expect(apiMocks.getSessions).not.toHaveBeenCalled();
+    expect(apiMocks.getSessionMessages).not.toHaveBeenCalled();
+
+    await act(async () => {
+      toggle!.click();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(container.querySelector('[aria-label="Rendered transcript"]')).toBeTruthy();
+    expect(container.querySelector('[aria-label="Show rendered transcript"]')).toBeNull();
+    expect(apiMocks.getSessions).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Show chat terminal"]')!.click();
+    });
+    expect(container.querySelector('[aria-label="Rendered transcript"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Show rendered transcript"]')).toBeTruthy();
   });
 });
 
