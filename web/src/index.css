@@ -253,3 +253,12 @@ html[dir="rtl"] {
   direction: rtl;
 }
 
+/* iOS Safari auto-zooms any focused input with font-size < 16px. xterm.js
+   refocuses its hidden helper textarea on every send/prompt, and the
+   terminal font drops below 16px on narrow viewports (ChatPage's dynamic
+   sizing; HermesConsoleModal's fixed 13px), so each send zoomed the page.
+   The helper textarea is invisible — glyphs render separately — so forcing
+   16px here kills the zoom without changing anything visible. */
+.xterm .xterm-helper-textarea {
+  font-size: 16px !important;
+}
