@@ -138,6 +138,14 @@ code, kbd, pre, samp, .font-mono, .font-mono-ui {
     max-height: none;
     overflow-x: hidden;
     overflow-y: auto;
+    /* Contain iOS rubber-band bounce/pull-to-refresh at the document edge
+       so it doesn't fight the chat terminal's own touch scrolling. This is
+       the whole-document bounce only — the terminal's touch handler
+       (lib/terminal-touch-scroll.ts) deliberately lets scroll chain from
+       the terminal to the page once the terminal hits its scrollback
+       boundary, and `contain` here does not break that intra-page
+       chaining. Don't "simplify" this away as redundant with that handler. */
+    overscroll-behavior-y: contain;
   }
 }
 

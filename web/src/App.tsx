@@ -530,7 +530,13 @@ export default function App() {
       <header
         className={cn(
           "lg:hidden fixed top-0 left-0 right-0 z-40 min-h-14",
-          "flex items-center gap-2 px-4 py-2",
+          "flex items-center gap-2 px-4",
+          /* `viewport-fit=cover` (web/index.html) lets content draw under
+             the iOS status bar / notch. This header is fixed to the very
+             top, so without safe-area handling the menu button and brand
+             sit under the notch on notched iPhones. Split py-2 into
+             explicit pt/pb so only the top grows by the inset. */
+          "pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2",
           "border-b border-current/20",
           "bg-background-base",
         )}
@@ -573,8 +579,13 @@ export default function App() {
       {/* Single mobile header clearance for the banner stack + content. The
           fixed lg:hidden header is h-14/z-40; previously each banner carried
           its own mt-14 AND the content kept pt-14, so two visible banners
-          stacked three offsets (NS-656 review P3). One spacer, applied once. */}
-      <div aria-hidden className="h-14 shrink-0 lg:hidden" />
+          stacked three offsets (NS-656 review P3). One spacer, applied once.
+          Height matches the header's own safe-area-aware top padding above,
+          so content clearance grows by the same inset the header grew by. */}
+      <div
+        aria-hidden
+        className="h-[calc(3.5rem+env(safe-area-inset-top,0px))] shrink-0 lg:hidden"
+      />
       <PluginSlot name="header-banner" />
       <ProfileScopeBanner />
       <MemoryPressureBanner status={sidebarStatus} />
@@ -751,8 +762,15 @@ export default function App() {
               <div
                 className={cn(
                   "w-full min-w-0",
+                  /* Non-chat routes get a visual 2rem gutter above the
+                     safe-area inset. Chat wants none of that gutter — the
+                     terminal's bottom row is the TUI input line, so every
+                     pixel is height the user can see output in — but it
+                     still needs the inset itself or the input line sits
+                     flush under the iPhone home indicator. */
                   !isChatRoute &&
                     "pb-[calc(2rem+env(safe-area-inset-bottom,0px))] lg:pb-8",
+                  isChatRoute && "pb-[env(safe-area-inset-bottom,0px)]",
                   (isDocsRoute || isChatRoute) &&
                     "min-h-0 flex flex-1 flex-col",
                 )}
