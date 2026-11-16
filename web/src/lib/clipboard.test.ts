@@ -49,6 +49,9 @@ describe("copyTextToClipboard", () => {
       value: "",
     } as unknown as HTMLTextAreaElement;
 
+    textarea.focus = vi.fn(() => {
+      expect(textarea.style.fontSize).toBe("16px");
+    });
     setGlobal(
       "navigator",
       { clipboard: { writeText } } as unknown as Navigator,
@@ -65,6 +68,7 @@ describe("copyTextToClipboard", () => {
     expect(writeText).toHaveBeenCalledWith("CODEX-1234");
     expect(textarea.value).toBe("CODEX-1234");
     expect(appendChild).toHaveBeenCalledWith(textarea);
+    expect(textarea.focus).toHaveBeenCalled();
     expect(textarea.select).toHaveBeenCalled();
     expect(execCommand).toHaveBeenCalledWith("copy");
     expect(removeChild).toHaveBeenCalledWith(textarea);

@@ -11,7 +11,9 @@ const apiMocks = vi.hoisted(() => ({
   getSessions: vi.fn(),
   getSessionMessages: vi.fn(),
 }));
+const copyTextToClipboard = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", () => ({ api: apiMocks }));
+vi.mock("@/lib/clipboard", () => ({ copyTextToClipboard }));
 
 // Keep the shared MessageBubble and StructuredReasoning paths real, with a
 // marker at Markdown's boundary to make routing assertions explicit.
@@ -55,6 +57,7 @@ async function tick(ms = 5_000) {
 beforeEach(() => {
   apiMocks.getSessions.mockReset();
   apiMocks.getSessionMessages.mockReset();
+  copyTextToClipboard.mockReset().mockResolvedValue(true);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   container = document.createElement("div");
   document.body.append(container);
@@ -85,6 +88,45 @@ describe("ChatRenderedTranscript", () => {
     expect(container.textContent).toContain("Actionlookup");
     expect(container.textContent).toContain('Result{"ok":true}');
     expect(container.textContent).not.toContain("<thinking>");
+  });
+
+  it("offers copy only for assistant messages with content", async () => {
+    apiMocks.getSessionMessages.mockResolvedValue(messagesResponse([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "hello" },
+      { role: "assistant", content: null },
+    ]));
+    await render();
+    expect(container.querySelectorAll('[aria-label="Copy response as markdown"]')).toHaveLength(1);
+  });
+
+  it("copies raw markdown and confirms the selected response for 1.5s", async () => {
+    vi.useFakeTimers();
+    apiMocks.getSessionMessages.mockResolvedValue(messagesResponse([
+      { role: "assistant", content: "**hello** world" },
+      { role: "assistant", content: "second reply" },
+    ]));
+    await render();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Copy response as markdown"]')!.click();
+    });
+    expect(copyTextToClipboard).toHaveBeenCalledWith("**hello** world");
+    expect(container.querySelectorAll('[aria-label="Response copied"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[aria-label="Copy response as markdown"]')).toHaveLength(1);
+    await tick(1_499);
+    expect(container.querySelector('[aria-label="Response copied"]')).toBeTruthy();
+    await tick(1);
+    expect(container.querySelector('[aria-label="Response copied"]')).toBeNull();
+  });
+
+  it("does not confirm when clipboard copy fails", async () => {
+    copyTextToClipboard.mockResolvedValue(false);
+    apiMocks.getSessionMessages.mockResolvedValue(messagesResponse([{ role: "assistant", content: "hello" }]));
+    await render();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Copy response as markdown"]')!.click();
+    });
+    expect(container.querySelector('[aria-label="Response copied"]')).toBeNull();
   });
 
   it.each([
@@ -176,10 +218,15 @@ describe("ChatRenderedTranscript", () => {
       .mockResolvedValue(messagesResponse([{ role: "assistant", content: "new reply" }]));
     await render();
     await tick();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Copy response as markdown"]')!.click();
+    });
+    expect(container.querySelector('[aria-label="Response copied"]')).toBeTruthy();
     await render("s2", "otherprofile");
     expect(apiMocks.getSessionMessages).toHaveBeenLastCalledWith("s2", "otherprofile");
     expect(container.textContent).toContain("new reply");
     expect(container.textContent).not.toContain("old reply");
+    expect(container.querySelector('[aria-label="Response copied"]')).toBeNull();
     await act(async () => finishOld(messagesResponse([{ role: "assistant", content: "late old reply" }])));
     expect(container.textContent).toContain("new reply");
     expect(container.textContent).not.toContain("late old reply");

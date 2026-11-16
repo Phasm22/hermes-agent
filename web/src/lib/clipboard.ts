@@ -23,6 +23,8 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   textarea.style.top = "-1000px";
   textarea.style.left = "-1000px";
   textarea.style.opacity = "0";
+  // Programmatic focus needs 16px to avoid iOS zoom, like .xterm-helper-textarea.
+  textarea.style.fontSize = "16px";
   document.body.appendChild(textarea);
 
   const selection = document.getSelection();

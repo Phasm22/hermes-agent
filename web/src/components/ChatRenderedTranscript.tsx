@@ -9,14 +9,16 @@
  * is unsuitable for refresh because collapsing ChatSidebar disconnects it.
  * ChatPage lazy-mounts this viewer only while open; unmount stops polling.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@nous-research/ui/ui/components/button";
-import { Terminal } from "lucide-react";
+import { Check, Copy, Terminal } from "lucide-react";
 import { api, type SessionMessage } from "@/lib/api";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/api-error";
 import { MessageBubble } from "@/components/SessionTranscript";
 
 const POLL_INTERVAL_MS = 5000;
+const COPY_RESET_MS = 1500;
 
 interface ChatRenderedTranscriptProps {
   sessionId: string | null;
@@ -35,6 +37,9 @@ export function ChatRenderedTranscript({
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyRequestRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,6 +51,9 @@ export function ChatRenderedTranscript({
     setResolvedSessionId(sessionId);
     setLoading(true);
     setError(null);
+    setCopiedIndex(null);
+    copyRequestRef.current += 1;
+    if (copyResetRef.current) clearTimeout(copyResetRef.current);
 
     const refresh = async () => {
       if (fetching) return;
@@ -84,8 +92,20 @@ export function ChatRenderedTranscript({
     return () => {
       cancelled = true;
       clearInterval(intervalId);
+      copyRequestRef.current += 1;
+      if (copyResetRef.current) clearTimeout(copyResetRef.current);
     };
   }, [sessionId, profile]);
+
+  const handleCopyMessage = (index: number, content: string) => {
+    const request = ++copyRequestRef.current;
+    void copyTextToClipboard(content).then((copied) => {
+      if (!copied || request !== copyRequestRef.current) return;
+      if (copyResetRef.current) clearTimeout(copyResetRef.current);
+      setCopiedIndex(index);
+      copyResetRef.current = setTimeout(() => setCopiedIndex(null), COPY_RESET_MS);
+    });
+  };
 
   return (
     <div
@@ -124,7 +144,26 @@ export function ChatRenderedTranscript({
         {resolvedSessionId && (
           <div className="flex flex-col gap-3">
             {messages.map((msg, i) => (
-              <MessageBubble key={i} msg={msg} />
+              <MessageBubble
+                key={i}
+                msg={msg}
+                actions={(message) => {
+                  if (message.role !== "assistant" || message.content === null) return null;
+                  const content = message.content;
+                  const label = copiedIndex === i ? "Response copied" : "Copy response as markdown";
+                  return (
+                    <Button
+                      ghost
+                      size="icon"
+                      onClick={() => handleCopyMessage(i, content)}
+                      aria-label={label}
+                      title={label}
+                    >
+                      {copiedIndex === i ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    </Button>
+                  );
+                }}
+              />
             ))}
           </div>
         )}
