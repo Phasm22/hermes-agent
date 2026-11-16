@@ -111,7 +111,7 @@ export function ChatRenderedTranscript({
     <div
       role="region"
       aria-label="Rendered transcript"
-      className="absolute inset-0 z-20 overflow-y-auto overscroll-contain"
+      className="absolute inset-0 z-20 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]"
       style={{ backgroundColor: terminalBg }}
     >
       <div className="min-h-full bg-black/20 p-3">

@@ -660,6 +660,93 @@ describe("ChatPage", () => {
     ]);
   });
 
+  it("resizes the active terminal for keyboard geometry and restores it on hide", async () => {
+    vi.stubGlobal("innerHeight", 800);
+    const viewport = Object.assign(new EventTarget(), {
+      height: 800, offsetTop: 0, scale: 1, width: 390,
+    });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+    const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+    try {
+      const { default: ChatPage } = await import("./ChatPage");
+      await render(<MemoryRouter><ChatPage isActive /></MemoryRouter>);
+      const host = container.querySelector<HTMLElement>('[aria-label="Chat terminal"]')!;
+      const wrap = host.parentElement!;
+      let composerBottom = 800;
+      vi.spyOn(host, "getBoundingClientRect").mockImplementation(
+        () => ({ bottom: composerBottom }) as DOMRect,
+      );
+      expect(wrap.style.paddingBottom).toBe("");
+      expect(scrollBy).not.toHaveBeenCalled();
+
+      // iOS moves the visual viewport down as the keyboard rises. Simulate
+      // the host shrinking to its visible bottom after padding is applied.
+      viewport.height = 480;
+      viewport.offsetTop = 40;
+      composerBottom = 520;
+      await act(async () => { viewport.dispatchEvent(new Event("resize")); });
+      expect(wrap.style.paddingBottom).toBe("280px");
+      expect(scrollBy).not.toHaveBeenCalled();
+
+      viewport.height = 800;
+      viewport.offsetTop = 0;
+      composerBottom = 800;
+      await act(async () => { viewport.dispatchEvent(new Event("resize")); });
+      expect(wrap.style.paddingBottom).toBe("");
+      expect(scrollBy).not.toHaveBeenCalled();
+    } finally {
+      scrollBy.mockRestore();
+    }
+  });
+
+  it.each(["focus timer", "animation frame"])(
+    "does not reveal hidden chat from a pending keyboard %s",
+    async (deferred) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("innerHeight", 800);
+      const viewport = Object.assign(new EventTarget(), {
+        height: 800, offsetTop: 0, scale: 1, width: 390,
+      });
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: viewport });
+      const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+      try {
+        const { default: ChatPage } = await import("./ChatPage");
+        await render(<MemoryRouter><ChatPage isActive /></MemoryRouter>);
+        const host = container.querySelector<HTMLElement>('[aria-label="Chat terminal"]')!;
+        const wrap = host.parentElement!;
+        vi.spyOn(host, "getBoundingClientRect").mockReturnValue({ bottom: 700 } as DOMRect);
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+          frames.push(cb);
+          return frames.length;
+        });
+        viewport.height = 480;
+        await act(async () => {
+          FakeTerminal.instances[0].textarea.dispatchEvent(new Event("focus"));
+        });
+        expect(wrap.style.paddingBottom).toBe("320px");
+        expect(scrollBy).toHaveBeenCalledWith(0, 220);
+        expect(frames.length).toBeGreaterThan(0);
+        await act(async () => root.render(<MemoryRouter><ChatPage isActive={false} /></MemoryRouter>));
+        scrollBy.mockClear();
+        expect(wrap.style.paddingBottom).toBe("");
+
+        await act(async () => {
+          if (deferred === "focus timer") {
+            await vi.advanceTimersByTimeAsync(350);
+          } else {
+            while (frames.length) frames.shift()!(0);
+          }
+        });
+        expect(wrap.style.paddingBottom).toBe("");
+        expect(scrollBy).not.toHaveBeenCalled();
+      } finally {
+        scrollBy.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("lazy-mounts the rendered viewer only while open", async () => {
     // Badge -> BlendMode -> use-smooth-controls loads GSAP's recursive
     // ticker. This import needs the browser's asynchronous RAF contract.

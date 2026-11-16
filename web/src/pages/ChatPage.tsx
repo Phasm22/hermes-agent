@@ -1051,7 +1051,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     let appliedKeyboardInset = 0;
     const syncKeyboardInset = () => {
       const wrap = termWrap;
-      if (!wrap) return;
+      if (!wrap || !isActiveRef.current) return;
       const vv = window.visualViewport;
       const inset = computeKeyboardInset(
         vv ? { height: vv.height, offsetTop: vv.offsetTop, scale: vv.scale } : null,
@@ -1063,7 +1063,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
         scheduleHostSync();
       }
       const revealComposer = () => {
-        if (inset <= 0 || !vv) return;
+        if (inset <= 0 || !vv || !isActiveRef.current) return;
         try {
           term.scrollToBottom();
         } catch {
@@ -1875,6 +1875,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
           aria-label={modelToolsLabel}
           className={cn(
             "font-mondwest fixed top-0 right-0 z-[60] flex h-dvh max-h-dvh w-64 min-w-0 flex-col antialiased",
+            "pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]",
             "border-l border-current/20 text-midground",
             "bg-background-base/95",
             "transition-transform duration-200 ease-out",
