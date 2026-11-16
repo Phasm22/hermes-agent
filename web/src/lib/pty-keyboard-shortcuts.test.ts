@@ -44,6 +44,48 @@ describe('resolvePtyKeyboardShortcut', () => {
       resolvePtyKeyboardShortcut(key({ ctrlKey: true, key: 'Delete' }), false, false),
     ).toBe('delete-word-forward')
   })
+
+  it('inserts a newline on bare Enter', () => {
+    expect(resolvePtyKeyboardShortcut(key({ key: 'Enter' }), false, false)).toBe(
+      'newline',
+    )
+  })
+
+  it('inserts a newline on Shift+Enter', () => {
+    expect(
+      resolvePtyKeyboardShortcut(key({ key: 'Enter', shiftKey: true }), false, false),
+    ).toBe('newline')
+  })
+
+  it('inserts a newline on Alt+Enter (classic terminal muscle memory)', () => {
+    expect(
+      resolvePtyKeyboardShortcut(key({ key: 'Enter', altKey: true }), false, false),
+    ).toBe('newline')
+  })
+
+  it('submits on Ctrl+Enter on non-macOS', () => {
+    expect(
+      resolvePtyKeyboardShortcut(key({ key: 'Enter', ctrlKey: true }), false, false),
+    ).toBe('submit')
+  })
+
+  it('falls through to newline on Meta+Enter on non-macOS (browser/OS often owns bare Meta there)', () => {
+    expect(
+      resolvePtyKeyboardShortcut(key({ key: 'Enter', metaKey: true }), false, false),
+    ).toBe('newline')
+  })
+
+  it('submits on Cmd+Enter on macOS', () => {
+    expect(
+      resolvePtyKeyboardShortcut(key({ key: 'Enter', metaKey: true }), true, false),
+    ).toBe('submit')
+  })
+
+  it('submits on Ctrl+Enter on macOS too (common cross-platform submit habit)', () => {
+    expect(
+      resolvePtyKeyboardShortcut(key({ key: 'Enter', ctrlKey: true }), true, false),
+    ).toBe('submit')
+  })
 })
 
 describe('sendPtyShortcutSequence', () => {

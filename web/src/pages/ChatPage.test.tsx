@@ -30,6 +30,8 @@ class FakeWebglAddon {
 }
 
 class FakeTerminal {
+  static instances: FakeTerminal[] = [];
+
   options: Record<string, unknown>;
   rows = 24;
   cols = 80;
@@ -37,12 +39,23 @@ class FakeTerminal {
     registerOscHandler: vi.fn(),
   };
   unicode = { activeVersion: "" };
+  // Captures the handler ChatPage registers so tests can simulate a keydown
+  // without a real xterm/textarea DOM wiring.
+  keyHandler: ((ev: KeyboardEvent) => boolean) | null = null;
+  // Captures the onData subscriber so tests can feed typed bytes through the
+  // real forwardPtyData path (mobile-replacement normalization etc.).
+  dataHandler: ((data: string) => void) | null = null;
+  // Real detached element so ChatPage's beforeinput/compositionend listeners
+  // (mobile replacement-window arming) attach and can be dispatched to.
+  textarea = document.createElement("textarea");
 
   constructor(options: Record<string, unknown>) {
     this.options = options;
+    FakeTerminal.instances.push(this);
   }
 
-  attachCustomKeyEventHandler() {
+  attachCustomKeyEventHandler(handler: (ev: KeyboardEvent) => boolean) {
+    this.keyHandler = handler;
     return true;
   }
 
@@ -64,7 +77,8 @@ class FakeTerminal {
 
   loadAddon() {}
 
-  onData() {
+  onData(handler: (data: string) => void) {
+    this.dataHandler = handler;
     return { dispose() {} };
   }
 
@@ -214,6 +228,7 @@ async function render(ui: ReactNode) {
 
 beforeEach(() => {
   FakeWebSocket.instances = [];
+  FakeTerminal.instances = [];
   webglInstances.length = 0;
   maybeReloadForLoopbackWsAuthFailure.mockClear();
   apiMocks.buildWsUrl.mockReset();
@@ -942,5 +957,176 @@ describe("ChatPage WebGL renderer gating", () => {
     });
 
     expect(webglInstances[0].disposed).toBe(true);
+  });
+});
+
+// Enter now inserts a newline in the TUI composer (`\x1b\r`) instead of
+// submitting (`\r`); Ctrl/Cmd+Enter submits; the on-pane Send button submits
+// for touch users who have no modifier key. See pty-keyboard-shortcuts.ts
+// for the verified-TUI-facts rationale (parse-keypress +
+// shouldInsertNewlineOnReturn chain).
+describe("ChatPage Enter key and send button", () => {
+  function fakeKeydown(
+    overrides: Partial<{
+      key: string;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+      isComposing: boolean;
+      keyCode: number;
+    }> = {},
+  ): KeyboardEvent {
+    return {
+      type: "keydown",
+      key: "",
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+      keyCode: 0,
+      preventDefault: vi.fn(),
+      ...overrides,
+    } as unknown as KeyboardEvent;
+  }
+
+  async function renderOpenChat() {
+    const { default: ChatPage } = await import("./ChatPage");
+    await render(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <ChatPage isActive />
+      </MemoryRouter>,
+    );
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    await act(async () => socket.onopen?.());
+    const term = FakeTerminal.instances[0];
+    expect(term.keyHandler).toBeTruthy();
+    // Clear the RESIZE/handshake frames sent on open so assertions below
+    // only see the bytes the key/click handling itself produces.
+    socket.send.mockClear();
+    return { socket, term };
+  }
+
+  it("sends \\x1b\\r (not \\r) on a bare Enter keydown, inserting a newline", async () => {
+    const { socket, term } = await renderOpenChat();
+
+    let handled: boolean | undefined;
+    await act(async () => {
+      handled = term.keyHandler!(fakeKeydown({ key: "Enter" }));
+    });
+
+    expect(handled).toBe(false); // event intercepted (preventDefault + stop)
+    expect(socket.send).toHaveBeenCalledWith("\x1b\r");
+    expect(socket.send).not.toHaveBeenCalledWith("\r");
+  });
+
+  it("sends \\x1b\\r on Shift+Enter and Alt+Enter too", async () => {
+    const { socket, term } = await renderOpenChat();
+
+    await act(async () => {
+      term.keyHandler!(fakeKeydown({ key: "Enter", shiftKey: true }));
+    });
+    expect(socket.send).toHaveBeenCalledWith("\x1b\r");
+
+    socket.send.mockClear();
+    await act(async () => {
+      term.keyHandler!(fakeKeydown({ key: "Enter", altKey: true }));
+    });
+    expect(socket.send).toHaveBeenCalledWith("\x1b\r");
+  });
+
+  it("sends bare \\r on Ctrl+Enter, submitting", async () => {
+    const { socket, term } = await renderOpenChat();
+
+    await act(async () => {
+      term.keyHandler!(fakeKeydown({ key: "Enter", ctrlKey: true }));
+    });
+
+    expect(socket.send).toHaveBeenCalledWith("\r");
+    expect(socket.send).not.toHaveBeenCalledWith("\x1b\r");
+  });
+
+  it("does not intercept Enter while an IME composition is active", async () => {
+    const { socket, term } = await renderOpenChat();
+
+    let handled: boolean | undefined;
+    await act(async () => {
+      handled = term.keyHandler!(
+        fakeKeydown({ key: "Enter", isComposing: true }),
+      );
+    });
+
+    // Falls through (handled by xterm's own composition path) — no PTY bytes.
+    expect(handled).toBe(true);
+    expect(socket.send).not.toHaveBeenCalled();
+  });
+
+  it("clicking the send button submits (\\r) and refocuses the terminal", async () => {
+    const focusSpy = vi.spyOn(FakeTerminal.prototype, "focus");
+    try {
+      const { socket } = await renderOpenChat();
+
+      const sendButton = container.querySelector(
+        '[aria-label="Send message"]',
+      );
+      expect(sendButton).not.toBeNull();
+
+      await act(async () => {
+        sendButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+
+      expect(socket.send).toHaveBeenCalledWith("\r");
+      expect(focusSpy).toHaveBeenCalled();
+    } finally {
+      focusSpy.mockRestore();
+    }
+  });
+
+  it("resets the mobile-replacement tracker on submit so post-submit typing is never DELETE-normalized", async () => {
+    const { socket, term } = await renderOpenChat();
+    expect(term.dataHandler).toBeTruthy();
+
+    // Build up the tracked composer line through the real onData path.
+    await act(async () => {
+      term.dataHandler!("hello");
+    });
+    expect(socket.send).toHaveBeenCalledWith("hello");
+
+    // Arm the 350ms mobile replacement window the way iOS autocorrect does:
+    // an insertReplacementText beforeinput on xterm's hidden textarea.
+    const beforeInput = new Event("beforeinput", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(beforeInput, "inputType", {
+      value: "insertReplacementText",
+    });
+    Object.defineProperty(beforeInput, "data", { value: "hello" });
+    await act(async () => {
+      term.textarea.dispatchEvent(beforeInput);
+    });
+
+    // Submit via the send button while the window is still armed.
+    const sendButton = container.querySelector('[aria-label="Send message"]');
+    await act(async () => {
+      sendButton!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(socket.send).toHaveBeenCalledWith("\r");
+
+    // Keep typing within what would have been the armed window. Without the
+    // tracker reset, normalizePtyMobileInput sees the STALE pre-submit line
+    // ("hello") as the current line, treats the new burst as a replacement,
+    // and emits \x7f DELETEs that eat the fresh composer line's characters.
+    socket.send.mockClear();
+    await act(async () => {
+      term.dataHandler!("hello!");
+    });
+
+    expect(socket.send).toHaveBeenCalledTimes(1);
+    const forwarded = socket.send.mock.calls[0][0] as string;
+    expect(forwarded).toBe("hello!"); // verbatim — no \x7f prefix
+    expect(forwarded).not.toContain("\x7f");
   });
 });

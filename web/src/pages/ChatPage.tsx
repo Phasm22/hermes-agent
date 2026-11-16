@@ -69,6 +69,8 @@ import {
 } from "@/lib/pty-mobile-input";
 import { computeKeyboardInset, keyboardRevealScrollDelta } from "@/lib/keyboard-inset";
 import {
+  PTY_NEWLINE_SEQUENCE,
+  PTY_SUBMIT_SEQUENCE,
   resolvePtyKeyboardShortcut,
   sendPtyShortcutSequence,
 } from "@/lib/pty-keyboard-shortcuts";
@@ -100,6 +102,7 @@ import {
 import { generateChannelId } from "@/lib/chat-channel-id";
 import { sendCopyLastCommand } from "@/lib/chat-copy-last";
 import { CopyLastButton } from "@/lib/chat-copy-last-button";
+import { SendButton } from "@/lib/chat-send-button";
 import {
   probeWebglSupport,
   shouldUseWebglRenderer,
@@ -492,6 +495,22 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     });
   };
 
+  // Always-visible submit for touch users, who have no Ctrl/Cmd modifier to
+  // pair with Enter now that bare Enter inserts a newline. Refocus after
+  // sending so a soft keyboard stays up (mirrors handleCopyLast).
+  const handleSendClick = () => {
+    sendPtyShortcutSequence(
+      wsRef.current,
+      ptyStateRef.current,
+      PTY_SUBMIT_SEQUENCE,
+    );
+    // Mirrors updatePtyInputLine's reset for CR/LF/ESC on the onData path,
+    // which this direct send bypasses (same reasoning as reconnectPty).
+    ptyInputLineRef.current = "";
+    mobileReplacementInputUntilRef.current = 0;
+    termRef.current?.focus();
+  };
+
   useEffect(() => {
     // Don't spawn the chat PTY (and the TUI/agent bootstrap it triggers)
     // until the chat tab has been activated. Prevents the persistently
@@ -715,6 +734,49 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       if (shortcut === "delete-word-forward") {
         ev.preventDefault();
         sendPtyShortcutSequence(wsRef.current, ptyStateRef.current, "\x1bd");
+        return false;
+      }
+
+      // Enter / Ctrl(Cmd)+Enter: never intercept while an IME composition is
+      // in flight (same keyCode-229 signal as the capture-phase guard above,
+      // plus the standard isComposing flag) — many IMEs use Return to commit
+      // the active candidate, and that keystroke must reach xterm's own
+      // composition handling untouched.
+      if (
+        (shortcut === "newline" || shortcut === "submit") &&
+        (ev.isComposing || ev.keyCode === 229)
+      ) {
+        return true;
+      }
+
+      // Plain/Shift/Alt+Enter inserts a newline in the TUI composer instead
+      // of submitting (`\x1b\r` — see PTY_NEWLINE_SEQUENCE for the verified
+      // TUI decode chain). Ctrl+Enter (Cmd+Enter on macOS) submits (`\r`).
+      if (shortcut === "newline") {
+        ev.preventDefault();
+        sendPtyShortcutSequence(
+          wsRef.current,
+          ptyStateRef.current,
+          PTY_NEWLINE_SEQUENCE,
+        );
+        // Mirrors updatePtyInputLine's reset for CR/LF/ESC on the onData
+        // path, which this direct send bypasses (same as reconnectPty).
+        ptyInputLineRef.current = "";
+        mobileReplacementInputUntilRef.current = 0;
+        return false;
+      }
+
+      if (shortcut === "submit") {
+        ev.preventDefault();
+        sendPtyShortcutSequence(
+          wsRef.current,
+          ptyStateRef.current,
+          PTY_SUBMIT_SEQUENCE,
+        );
+        // Mirrors updatePtyInputLine's reset for CR/LF/ESC on the onData
+        // path, which this direct send bypasses (same as reconnectPty).
+        ptyInputLineRef.current = "";
+        mobileReplacementInputUntilRef.current = 0;
         return false;
       }
 
@@ -1988,6 +2050,8 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
             copied={copyState === "copied"}
             color={terminalFg}
           />
+
+          <SendButton onClick={handleSendClick} color={terminalFg} />
 
           {chatPanelCollapsed && (
             <Button
