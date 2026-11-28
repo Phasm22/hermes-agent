@@ -1191,7 +1191,9 @@ def _presence(approval_callback=None) -> tuple:
         is_cli = is_gateway = is_ask = False
     elif is_ask and _is_unattended_platform_approval_context() \
             and (_gateway_notify_cb(get_current_session_key()) is None
-                 or _get_session_platform() in approval_context._NOTIFIER_BLIND_APPROVAL_PLATFORMS):
+                 or _get_session_platform() in approval_context._NOTIFIER_BLIND_APPROVAL_PLATFORMS
+                 or (_get_session_platform() == "api_server"
+                     and approval_context._api_server_client_approvals_disabled())):
         # start_gateway() sets HERMES_EXEC_ASK process-wide, so an api_server/webhook turn
         # inside that gateway still reads as "ask" here even though _is_gateway_approval_context()
         # already excluded the platform. /v1/runs and streaming chat register their notify
@@ -1200,6 +1202,8 @@ def _presence(approval_callback=None) -> tuple:
         # registers one for every turn while the adapter has no ``send_exec_approval`` and the
         # POST -> 202 lane has no reader, so a registered callback there answers nothing either
         # — resolve from approvals.unattended_mode, never a pending no one can answer.
+        # api_server joins them when ``platforms.api_server.client_approvals: false`` says no client of
+        # this gateway answers approvals (any notifier, TurnRunner's or a stream's, would wait in vain).
         is_ask = False
     return approval_callback, is_cli, is_gateway, is_ask
 

@@ -208,6 +208,23 @@ def _is_unattended_platform_approval_context() -> bool:
 _NOTIFIER_BLIND_APPROVAL_PLATFORMS = frozenset({"webhook", "msgraph_webhook"})
 
 
+def _api_server_client_approvals_disabled() -> bool:
+    """``platforms.api_server.client_approvals: false`` (also accepted under ``gateway.platforms``): this
+    gateway's API clients never answer ``approval.request`` (e.g. Home Assistant voice agents), so api_server
+    is notifier-blind like webhook. A turn that reaches the generic TurnRunner lane gets a notifier
+    registered unconditionally; without this it would park for the full ``approvals.timeout``."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly() or {}
+    except Exception:
+        return False
+    for root in (("platforms",), ("gateway", "platforms")):
+        value = cfg_get(cfg, *root, "api_server", "client_approvals", default=None)
+        if value is not None:
+            return not is_truthy_value(value)
+    return False
+
+
 def _is_single_query_approval_context() -> bool:
     """True for a single-query (-q) session: ``hermes chat -q`` exports
     ``HERMES_INTERACTIVE=1`` (so sudo password prompts work) but nobody is waiting

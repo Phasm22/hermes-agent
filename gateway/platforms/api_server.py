@@ -1092,6 +1092,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # clients that choke on named events (#12020). Default on.
         self._tool_progress_events: bool = _coerce_request_bool(
             extra.get("tool_progress_events"), default=True)
+        # ``platforms.api_server.client_approvals: false`` says no API client answers dangerous-command
+        # approvals: streaming Chat Completions stop offering them (``approval.request`` answered through
+        # ``POST /v1/runs/{id}/approval``). OpenAI-compatible clients that cannot answer them (Home
+        # Assistant's conversation agents, most chat frontends) otherwise park the turn for the full
+        # ``approvals.timeout``. Without a registered notifier the gate resolves instantly from
+        # ``approvals.unattended_mode`` (smart guardian first). The approval gate also treats api_server as notifier-blind
+        # (``tools.approval_context._api_server_client_approvals_disabled``), covering TurnRunner-routed turns
+        # and /v1/runs. Default on.
+        self._client_approvals: bool = _coerce_request_bool(
+            extra.get("client_approvals"), default=True)
         self._app: Optional[web.Application] = None
         self._runner: Optional[web.AppRunner] = None
         self._site: Optional[web.TCPSite] = None

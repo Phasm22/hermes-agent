@@ -796,13 +796,19 @@ class OpenAICompatRoutesMixin:
 
     def _register_stream_approval(self, request, completion_id, stream_q, session_id) -> tuple:
         """Expose a streaming completion as a run for ``POST /v1/runs/{completion_id}/approval``
-        (#51871) -> ``(notify, on_done)``. Owner + status are stamped like the session stream, so
+        (#51871) -> ``(notify, on_done)``; ``notify`` is None when
+        ``platforms.api_server.client_approvals`` is false. Owner + status are stamped like the
+        session stream, so
         ``_load_owned_run`` finds it; keyed by the completion id (never the shared session key) so
         concurrent turns can't cross-resolve. ``on_done`` retires it when the agent task ends."""
         from gateway.platforms.api_server import _approval_request_event
         self._run_owners[completion_id] = self._run_idempotency_scope(request)
         self._set_run_status(completion_id, "running", session_id=session_id or "")
-        self._run_approval_sessions[completion_id] = completion_id
+        # ``client_approvals: false``: register no notifier, so a flagged command resolves from
+        # ``approvals.unattended_mode`` instead of waiting for an approval this client can't send.
+        stream_approvals = getattr(self, "_client_approvals", True)
+        if stream_approvals:
+            self._run_approval_sessions[completion_id] = completion_id
 
         def _approval_notify(approval_data):
             event = _approval_request_event(completion_id, approval_data, session_id=session_id or "")
@@ -822,7 +828,7 @@ class OpenAICompatRoutesMixin:
                 status = terminal_run_status(result)[0] if isinstance(result, dict) else "completed"
             self._set_run_status(completion_id, status)
             self._release_run_owner_if_forgotten(completion_id)
-        return _approval_notify, _on_done
+        return (_approval_notify if stream_approvals else None), _on_done
 
     def _spawn_stream_agent(self, stream_q, *, on_done=None, run_agent=None, **run_kwargs) -> tuple:
         """Start ``_run_agent`` for an SSE writer -> ``(agent_task, agent_ref)``. ``agent_ref[0]``
