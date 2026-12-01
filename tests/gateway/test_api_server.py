@@ -881,9 +881,10 @@ class TestModelsEndpoint:
             assert resp.status == 200
             data = await resp.json()
             assert data["object"] == "list"
-            assert len(data["data"]) == 1
-            assert data["data"][0]["id"] == "hermes-agent"
+            assert [m["id"] for m in data["data"]] == ["hermes-agent", "hermes-voice"]
             assert data["data"][0]["owned_by"] == "hermes"
+            # the voice alias is the same agent (rolling voice session), not a different model
+            assert data["data"][1]["root"] == "hermes-agent"
 
     @pytest.mark.asyncio
     async def test_models_returns_profile_name(self):

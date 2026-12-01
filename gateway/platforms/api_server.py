@@ -892,6 +892,22 @@ def _names_launch_profile(profile: str) -> bool:
         return False
 
 
+# Home Assistant's LLM conversation agents append the wall clock to every system prompt
+# ("Current time is 09:57:01. Today's date is 2026-12-01."). Hashed as-is it gives every turn
+# of one conversation a new session id, so it is dropped from the fingerprint seed only;
+# the model still receives the full prompt.
+_VOLATILE_PROMPT_LINE = re.compile(
+    r"^Current time is \d{1,2}:\d{2}(?::\d{2})?(?: ?[AP]M)?\. Today's date is [^\n]*\.[ \t]*$\n?",
+    re.MULTILINE)
+
+
+def _session_seed_prompt(system_prompt: Optional[str]) -> Optional[str]:
+    """System prompt as used for the session fingerprint: volatile clock lines removed."""
+    if not system_prompt:
+        return system_prompt
+    return _VOLATILE_PROMPT_LINE.sub("", system_prompt).rstrip("\n")
+
+
 def _derive_chat_session_id(system_prompt: Optional[str], first_user_message: str,
                             profile: Optional[str] = None) -> str:
     """Stable session id from the system prompt + first user message (constant across all
@@ -1102,6 +1118,13 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         # and /v1/runs. Default on.
         self._client_approvals: bool = _coerce_request_bool(
             extra.get("client_approvals"), default=True)
+        # ``model: hermes-voice`` turns continue the profile's last voice session while the previous
+        # turn is younger than this many seconds (``platforms.api_server.voice_session_idle_seconds``).
+        try:
+            self._voice_idle_seconds: float = float(extra.get("voice_session_idle_seconds", 300))
+        except (TypeError, ValueError):
+            self._voice_idle_seconds = 300.0
+        self._voice_sessions: dict[str, tuple[str, float]] = {}
         self._app: Optional[web.Application] = None
         self._runner: Optional[web.AppRunner] = None
         self._site: Optional[web.TCPSite] = None
@@ -2337,7 +2360,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         def _model(mid: str, root: str, parent) -> dict[str, Any]:
             return {"id": mid, "object": "model", "created": now, "owned_by": "hermes", "permission": [],
                     "root": root, "parent": parent}
-        models = [_model(model_name, model_name, None)]
+        from gateway.platforms.api_server_openai_routes import VOICE_MODEL_ALIAS
+        # The voice alias is the same agent in rolling-session mode; listed so clients that
+        # validate ``model`` against this list (Home Assistant's LLM agents) can select it.
+        models = [_model(model_name, model_name, None), _model(VOICE_MODEL_ALIAS, model_name, model_name)]
         models.extend(
             _model(alias, route_cfg.get("model", alias), model_name)
             for alias, route_cfg in self._model_routes.items() if alias != model_name)

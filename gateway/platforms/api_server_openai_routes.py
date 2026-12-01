@@ -26,6 +26,11 @@ except ImportError:  # pragma: no cover - mirrors api_server's optional import
 # Logger parity with the origin module (moved log records keep their name).
 logger = logging.getLogger("gateway.platforms.api_server")
 
+# Chat Completions whose ``model`` is this alias are spoken turns from a voice satellite and
+# share a rolling session (``OpenAICompatRoutesMixin._voice_session_id``).
+VOICE_MODEL_ALIAS = "hermes-voice"
+_VOICE_RESET = re.compile(r"(?:hey |ok(?:ay)? )?(?:hermes,? )?(?:new conversation|start over|start fresh)\b",
+                          re.IGNORECASE)
 
 async def _iter_stream_items(stream_q, agent_task, response):
     """Yield agent stream items until EOS, writing SSE keepalives while idle.
@@ -873,7 +878,7 @@ class OpenAICompatRoutesMixin:
         """POST /v1/chat/completions — OpenAI Chat Completions format."""
         from gateway.platforms.api_server import (
             ThreadSafeAsyncQueue, _api_request_profile, _chat_usage_payload, _coerce_request_bool,
-            _content_has_visible_payload, _derive_chat_session_id, _error_response, _invalid_request,
+            _content_has_visible_payload, _derive_chat_session_id, _session_seed_prompt, _error_response, _invalid_request,
             _openai_error, _redact_api_error_text, _resolve_media_to_data_urls)
         # Bound total in-flight agent runs (configurable; #7483).
         limited = self._concurrency_limited_response()
@@ -939,7 +944,8 @@ class OpenAICompatRoutesMixin:
             # one Hermes session; namespaced by the routed profile (#123989).
             first_user = next(
                 (cm.get("content", "") for cm in conversation_messages if cm.get("role") == "user"), "")
-            session_id = _derive_chat_session_id(system_prompt, first_user, _api_request_profile.get())
+            session_id = _derive_chat_session_id(
+                _session_seed_prompt(system_prompt), first_user, _api_request_profile.get())
             session_id, lookup_error = await self._implicit_chat_session(request, session_id)
             if lookup_error is not None:
                 return lookup_error
@@ -1081,7 +1087,31 @@ class OpenAICompatRoutesMixin:
                 # of the changing first message, in the same routed profile namespace.
                 provided_session_id = _derive_chat_session_id(
                     "conversation_id", conversation_id, _api_request_profile.get())
+        if error is None and not provided_session_id and body.get("model") == VOICE_MODEL_ALIAS:
+            provided_session_id = self._voice_session_id(body)
         return gateway_session_key, provided_session_id, error
+
+    def _voice_session_id(self, body: dict[str, Any]) -> str:
+        """Rolling session for ``model: hermes-voice``: a voice satellite opens a new client-side
+        conversation on every wake word and its own transcript lasts minutes, so "yes" said after a
+        re-wake would otherwise reach a stranger session. Turns continue the profile's last voice
+        session while the previous one is younger than ``voice_session_idle_seconds``; a reset
+        phrase ("new conversation", "start over") opens a fresh one. History then loads from the
+        session store, like ``X-Hermes-Session-Id``."""
+        from gateway.platforms.api_server import _api_request_profile, _derive_chat_session_id
+
+        profile = _api_request_profile.get()
+        scope = profile or "default"
+        last_user = next((m.get("content") for m in reversed(body.get("messages") or [])
+                          if isinstance(m, dict) and m.get("role") == "user"), "")
+        now = time.time()
+        previous = self._voice_sessions.get(scope)
+        fresh = (previous is None or now - previous[1] > self._voice_idle_seconds
+                 or (isinstance(last_user, str) and _VOICE_RESET.match(last_user.strip())))
+        session_id = (_derive_chat_session_id("voice", f"{scope}:{uuid.uuid4().hex}", profile)
+                      if fresh else previous[0])
+        self._voice_sessions[scope] = (session_id, now)
+        return session_id
 
     def _chat_request_id(self, request: web.Request) -> Optional[str]:
         """Durable admission identity of a Chat Completions Idempotency-Key. It carries the
