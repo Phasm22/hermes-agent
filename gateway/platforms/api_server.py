@@ -901,6 +901,16 @@ _VOLATILE_PROMPT_LINE = re.compile(
     re.MULTILINE)
 
 
+def _split_volatile_prompt(system_prompt: Optional[str]) -> tuple[Optional[str], str]:
+    """``(prompt without its wall-clock line, that line or "")``."""
+    if not system_prompt:
+        return system_prompt, ""
+    found = _VOLATILE_PROMPT_LINE.search(system_prompt)
+    if not found:
+        return system_prompt, ""
+    return _VOLATILE_PROMPT_LINE.sub("", system_prompt).rstrip("\n"), found.group(0).strip()
+
+
 def _session_seed_prompt(system_prompt: Optional[str]) -> Optional[str]:
     """System prompt as used for the session fingerprint: volatile clock lines removed."""
     if not system_prompt:

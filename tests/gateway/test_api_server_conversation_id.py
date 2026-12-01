@@ -143,3 +143,26 @@ class TestVoiceSessions:
 
                 plain = await wake("Denver", model="hermes-agent")
                 assert plain["session_id"] not in {first["session_id"], reset["session_id"], stale["session_id"]}
+
+
+class TestStablePromptPrefix:
+    @pytest.mark.asyncio
+    async def test_ha_clock_moves_from_system_prompt_to_the_user_turn(self, auth_adapter):
+        mock_result = {"final_response": "ok", "messages": [], "api_calls": 1}
+        async with TestClient(TestServer(_create_app(auth_adapter))) as cli:
+            with patch.object(auth_adapter, "_run_agent", new_callable=AsyncMock) as run:
+                run.return_value = (mock_result, {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0})
+                prompts = []
+                for clock in ("10:31:34", "10:31:37"):
+                    r = await cli.post("/v1/chat/completions", json={"model": "hermes-voice", "messages": [
+                        {"role": "system", "content": _ha_prompt(clock)},
+                        {"role": "user", "content": "what's two plus two"}]},
+                        headers={"Authorization": "Bearer sk-secret"})
+                    assert r.status == 200
+                    kw = run.call_args.kwargs
+                    prompts.append(kw["ephemeral_system_prompt"])
+                    assert kw["user_message"] == (f"what's two plus two\n\n(Current time is {clock}. "
+                                                  "Today's date is 2026-12-01.)")
+        # byte-identical system prompt across turns: the cached prefix survives
+        assert prompts[0] == prompts[1]
+        assert "Current time" not in prompts[0]

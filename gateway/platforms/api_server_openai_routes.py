@@ -878,7 +878,7 @@ class OpenAICompatRoutesMixin:
         """POST /v1/chat/completions — OpenAI Chat Completions format."""
         from gateway.platforms.api_server import (
             ThreadSafeAsyncQueue, _api_request_profile, _chat_usage_payload, _coerce_request_bool,
-            _content_has_visible_payload, _derive_chat_session_id, _session_seed_prompt, _error_response, _invalid_request,
+            _content_has_visible_payload, _derive_chat_session_id, _session_seed_prompt, _split_volatile_prompt, _error_response, _invalid_request,
             _openai_error, _redact_api_error_text, _resolve_media_to_data_urls)
         # Bound total in-flight agent runs (configurable; #7483).
         limited = self._concurrency_limited_response()
@@ -902,6 +902,15 @@ class OpenAICompatRoutesMixin:
         history = conversation_messages[:-1]
         if not _content_has_visible_payload(user_message):
             return _invalid_request("No user message found in messages")
+        # A wall-clock line in the system prompt changes it every turn, and providers that cache
+        # whole message blocks then miss the entire prefix. Move it onto this turn's user message:
+        # earlier rows never change, so the cached prefix survives and the model still sees the time.
+        system_prompt, clock_line = _split_volatile_prompt(system_prompt)
+        if clock_line:
+            if isinstance(user_message, str):
+                user_message = f"{user_message}\n\n({clock_line})"
+            elif isinstance(user_message, list):
+                user_message = [*user_message, {"type": "text", "text": f"({clock_line})"}]
 
         # X-Hermes-Session-Key scopes long-term memory per channel; independent of
         # X-Hermes-Session-Id (the key persists across transcripts, the id rotates on /new).
