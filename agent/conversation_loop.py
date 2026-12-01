@@ -755,6 +755,9 @@ def _persist_system_prompt(agent, failure_message: str, *, persist_tools: bool =
     if not agent._session_db:
         return
     try:
+        # A fresh API agent may still have a deferred row; UPDATE alone silently writes
+        # nothing when it is missing. The prompt is built now, so creation can snapshot it.
+        agent._ensure_db_session()
         from agent.agent_init_session import agent_interface
         store = agent_interface(agent)
         (store.sessions if store is not None else agent._session_db).update_system_prompt(

@@ -675,6 +675,33 @@ class TestRestoreThroughTheWriterHandle:
         agent._build_system_prompt.assert_not_called()
         agent._session_db.get_session.assert_not_called()
 
+    @pytest.mark.parametrize("precreated", [False, True])
+    def test_rebuilt_api_prompt_is_durable_before_next_turn(self, handle, precreated):
+        from agent.conversation_loop import _persist_system_prompt
+        from run_agent import AIAgent
+
+        agent = _make_agent(session_db=handle, prebuilt_prompt="API_PROMPT")
+        agent.persistence = handle
+        agent.platform = "api_server"
+        agent._persist_disabled = agent._session_db_created = False
+        agent._parent_session_id = None
+        agent._gateway_session_key = agent._chat_id = agent._chat_type = None
+        agent._thread_id = agent._chat_name = agent._user_name = agent._user_id = None
+        agent._session_row_model_config.return_value = {}
+        agent._ensure_db_session = AIAgent._ensure_db_session.__get__(agent)
+        if precreated:
+            seed_session(handle, agent.session_id, "api_server")
+        agent._cached_system_prompt = "API_PROMPT"
+        _persist_system_prompt(agent, "Prompt persistence failed for %s: %s")
+        assert handle.sessions.get(agent.session_id).system_prompt == "API_PROMPT"
+
+        second = _make_agent(session_db=handle)
+        second.persistence = handle
+        second.platform = "api_server"
+        _restore_or_build_system_prompt(second, None, [{"role": "user", "content": "Denver"}])
+        assert second._cached_system_prompt == "API_PROMPT"
+        second._build_system_prompt.assert_not_called()
+
     def test_rebuild_keeps_the_pinned_tools_and_persists_through_the_handle(self, handle):
         from persistence.conversation.sessions import NewSession
         from tools.mcp_tool_agent import tool_pin_version

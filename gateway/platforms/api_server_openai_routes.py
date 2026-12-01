@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover - mirrors api_server's optional import
 # Logger parity with the origin module (moved log records keep their name).
 logger = logging.getLogger("gateway.platforms.api_server")
 
+
 async def _iter_stream_items(stream_q, agent_task, response):
     """Yield agent stream items until EOS, writing SSE keepalives while idle.
 
@@ -899,12 +900,11 @@ class OpenAICompatRoutesMixin:
 
         # X-Hermes-Session-Key scopes long-term memory per channel; independent of
         # X-Hermes-Session-Id (the key persists across transcripts, the id rotates on /new).
-        gateway_session_key, key_err = self._parse_session_key_header(request)
+        gateway_session_key, provided_session_id, key_err = self._chat_session_hints(request, body)
         if key_err is not None:
             return key_err
         # X-Hermes-Session-Id continues an existing session (history from state.db, not the body);
         # requires a configured API key or any client could read history by guessing ids.
-        provided_session_id = request.headers.get("X-Hermes-Session-Id", "").strip()
         if provided_session_id:
             if not self._api_key:
                 logger.warning(
@@ -956,11 +956,10 @@ class OpenAICompatRoutesMixin:
             ephemeral_system_prompt=system_prompt, session_id=session_id,
             gateway_session_key=gateway_session_key, **agent_overrides, route=route,
             relay_metadata=relay_metadata,
-            # #98619: only an explicitly provided X-Hermes-Session-Id is wake-capable (the
-            # header is 403-gated on API_SERVER_KEY, so the wake self-post can authenticate
-            # and the client can resume the session by sending it again). A fingerprint-derived
-            # id from a header-less client is NOT: delegate_task keeps its forced-sync fallback
-            # there — the wake would hard-fail or land in history that client never reloads.
+            # Explicit session headers and conversation_id are authenticated continuations
+            # that reload stored history, so a wake self-post can deliver there (#98619).
+            # Clients identified only by their first-message fingerprint keep forced-sync
+            # delegation: they never reload the history where a detached delivery would land.
             session_history_delivery=("1" if provided_session_id else ""))
         run_kwargs.update(self._authority_chat_kwargs(request, provided_session_id))
         # This is presentation only. The ordinary API-key/session authorization
@@ -1016,7 +1015,7 @@ class OpenAICompatRoutesMixin:
         outcome, err = await self._run_idempotent(
             request, body, _compute_completion, log_label="chat completions",
             fingerprint_keys=["model", "provider", "model_options", "messages", "tools", "tool_choice", "stream",
-                              "hermes_notification_category"],
+                              "hermes_notification_category", "conversation_id"],
             route="chat_completions",
         )
         if err is not None:
@@ -1066,6 +1065,23 @@ class OpenAICompatRoutesMixin:
             if err_msg and not presentation_muted:
                 response_headers["X-Hermes-Error"] = _redact_api_error_text(err_msg, limit=200)
         return web.json_response(response_data, headers=response_headers)
+
+    def _chat_session_hints(self, request: web.Request, body: dict[str, Any]) -> tuple:
+        """Session key + continuation id + parse error; HA sends one utterance per request."""
+        from gateway.platforms.api_server import _api_request_profile, _derive_chat_session_id, _invalid_request
+
+        gateway_session_key, error = self._parse_session_key_header(request)
+        provided_session_id = request.headers.get("X-Hermes-Session-Id", "").strip()
+        conversation_id = body.get("conversation_id")
+        if error is None and conversation_id is not None:
+            if not isinstance(conversation_id, str) or not conversation_id.strip():
+                error = _invalid_request("'conversation_id' must be a non-empty string")
+            elif not provided_session_id:
+                # Key the persisted transcript and prompt by conversation_id, independent
+                # of the changing first message, in the same routed profile namespace.
+                provided_session_id = _derive_chat_session_id(
+                    "conversation_id", conversation_id, _api_request_profile.get())
+        return gateway_session_key, provided_session_id, error
 
     def _chat_request_id(self, request: web.Request) -> Optional[str]:
         """Durable admission identity of a Chat Completions Idempotency-Key. It carries the
